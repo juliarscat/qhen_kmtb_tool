@@ -1,0 +1,8 @@
+# Runtime artifacts (device-bound and/or generated locally)
+out/
+logs/
+backups/
+cache/
+__pycache__/
+*.pyc
+*.pyo
