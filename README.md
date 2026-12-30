@@ -1,154 +1,156 @@
-# PS Portal 8.0.0 Q-HEN KMTB 工具
 
-# ⚠️⚠️⚠️ 高危警告：修改前必读 / READ BEFORE USE ⚠️⚠️⚠️
+# PS Portal 8.0.0 Q-HEN KMTB Tool
 
-> ## **除非你完全明白自己在做什么，并且具备拆机、拆焊 eMMC / 用外部编程器救砖的能力，否则不要运行 `unlock` 或 `restore` 的写入操作。**
+# ⚠️⚠️⚠️ Avís d'alt risc: S'ha de llegir abans de fer cap modificació / LLEGIU ABANS D'UTILITZAR ⚠️⚠️⚠️
+
+> ## **No executeu les operacions d'escriptura `unlock` o `restore` tret que entengueu completament el que esteu fent i tingueu la capacitat de desmuntar el dispositiu, desoldar l'eMMC i rescatar un dispositiu bloquejat (bricked) amb un programador extern.**
 >
-> ## **这只是 PoC，只在作者这台 PS Portal 8.0.0（`bengal_515`，`8.0.0-20261116.r1-relkey-dwc-rel`）上验证能工作。**
+> ## **Això és només una prova de concepte (PoC) i només s'ha verificat que funcioni al PS Portal 8.0.0 de l'autor (`bengal_515`, `8.0.0-20261116.r1-relkey-dwc-rel`).**
 >
-> - `unlock` 和 `restore` 会通过 Keymaster TA 写入 RPMB 中的 KMTB，修改 bootloader 解锁状态、AVB user key 和 rollback index。
-> - 错误的固件/构建、错误的 TA 地址、ROP/GOT 异常、写入中断或断电都可能让设备无法启动。
-> - 本机没有公开的 EDL firehose、bootloader fastboot 或可用的软件救砖路径；严重变砖通常需要拆机、拆焊 eMMC 或使用外部 eMMC 读写/恢复设备。
-> - 不要在没有本地 KMTB 备份并确认备份可读之前写入；不要把这个工具用于别的固件或别的设备。
-> - 写入类命令默认拒绝执行；只有显式传入 `--i-understand-risk` 才会写入。
+> - `unlock` i `restore` escriuen al KMTB dins de l'RPMB a través del TA Keymaster, modificant l'estat de desbloqueig del carregador d'arrencada, la clau d'usuari AVB i l'índex de retroactivitat.
+> - Un firmware/build incorrecte, adreces de TA incorrectes, excepcions ROP/GOT, interrupcions d'escriptura o pèrdua de corrent poden fer que el dispositiu no s'iniciï.
+> - No hi ha cap 'firehose' EDL, 'fastboot' per al carregador d'arrencada o via de recuperació de programari disponible públicament per a aquest dispositiu; per bloquejar-lo greument ('bricking'), normalment cal desmuntar-lo, desoldar l'eMMC o utilitzar un eMMC extern per llegir, escriure o recuperar el dispositiu.
+> - No escriviu al dispositiu sense crear primer una còpia de seguretat local KMTB i confirmar que és llegible; no utilitzeu aquesta eina amb un altre firmware o en altres dispositius.
+> - Les ordres d'escriptura estan bloquejades per defecte; l'escriptura només es durà a terme si s'indica explícitament `--i-understand-risk`.
 >
-> **POC ONLY. USE AT YOUR OWN RISK. IF YOU BRICK IT, YOU MAY HAVE TO OPEN THE DEVICE AND DESOLDER THE eMMC TO RECOVER IT.**
+> **POC NOMÉS. ÚS SOTA LA VOSTRA PROPIA RESPONSABILITAT. SI EL BLOCEU, POTSER HEU D'OBRIR EL DISPOSITIU I DESOLDAR L'eMMC PER RECUPERAR-LO.**
 
-## 用途定位与免责声明
+## Ús previst i exoneració de responsabilitat
 
-本项目是面向上述特定 PS Portal 8.0.0 构建的**严格安全研究 Proof of Concept（PoC）**。
+Aquest projecte és una **prova de concepte (PoC) estrictament centrada en la seguretat** adreçada a la compilació específica PS Portal 8.0.0 esmentada anteriorment.
 
-- 仅在自己拥有或明确获准测试的设备上使用。
-- 它不是通用解锁服务或受支持的产品，不提供适配性、安全性或无砖保证。
-- 写入类操作可能导致设备变砖、数据丢失、保修失效，或违反当地法律、平台规则及服务条款；使用者应自行承担全部责任。
-- 作者不对任何设备损坏、数据损失或法律后果承担责任。
-- 本仓库不包含设备绑定的 keyblob、明文 key、设备状态备份或用户数据；运行期在 `out/` 下生成的文件仅适用于生成它的设备。
-- 本项目与 Sony、Qualcomm、Google 无关联，也未获其背书。基于本项目发布漏洞研究时，请遵循适用法律及厂商/平台披露要求。
+- Utilitzeu-lo només en dispositius que siguin de la vostra propietat o en els quals hàgiu estat autoritzats explícitament a fer proves.
+- No és un servei d'alliberament general ni un producte suportat, i no es garanteix la compatibilitat, la seguretat ni la protecció contra el bloqueig permanent del dispositiu.
+- Les operacions d'escriptura poden provocar que el dispositiu quedi inutilitzable (bricked), la pèrdua de dades, la invalidació de la garantia o una infracció de les lleis locals, les normes de la plataforma i les condicions del servei; els usuaris assumeixen tota la responsabilitat.
+- L'autor no es fa responsable de cap dany al dispositiu, pèrdua de dades o conseqüència legal.
+- Aquest repositori no conté `keyblobs` vinculats a dispositius, claus en text pla, còpies de seguretat de l'estat del dispositiu ni dades d'usuari; els fitxers generats durant l'execució sota `out/` només són aplicables al dispositiu que els va generar.
+- Aquest projecte no està afiliat ni avalat per Sony, Qualcomm o Google. En publicar investigacions sobre vulnerabilitats basades en aquest projecte, si us plau, compleix les lleis aplicables i els requisits de divulgació del fabricant/de la plataforma.
 
-## 概述
+## Visió general
 
-面向 PS Portal 8.0.0（`bengal_515`，`8.0.0-20261116.r1-relkey-dwc-rel`）的 KMTB（RPMB 中的 `ANDROID-BOOT!` DeviceInfo）备份、Q-HEN 解锁状态写入和还原工具。
+Un conjunt d'eines per fer còpies de seguretat del KMTB (`ANDROID-BOOT!` DeviceInfo a RPMB) a la PS Portal 8.0.0 (`bengal_515`, `8.0.0-20261116.r1-relkey-dwc-rel`), així com per escriure i restaurar l'estat de desbloqueig de Q-HEN.
 
-整个工具目录是自包含的：TA 堆泄漏、地址发现、ROP 构造、KMTB 解析和设备端读写都从本目录加载，不依赖外部旧脚本目录。
+Tot el directori de l'eina és autònom: les fugides de TA heap, la descoberta d'adreces, la construcció de ROP, l'anàlisi de KMTB i les operacions de lectura/escriptura al dispositiu es carreguen totes des d'aquest directori, sense dependre de directoris de scripts externs i antics.
 
-每次命令结束后，工具会在清理阶段删除设备上的 `/data/local/tmp/qhen_kmtb` 和 `/data/local/tmp/kmtb_read`；下一次运行会自动重新部署 `qhen_kmtb`。其中 `/data/local/tmp/kmtb_read` 只是旧版本遗留文件的清理目标，本工具不调用也不依赖它（`kmraw` 的 `kmtb_read()` 是 Python 方法名，通过 `qhen_kmtb` 的 `K R` 命令读取 KMTB）。
+En finalitzar cada comanda, l'eina suprimirà `/data/local/tmp/qhen_kmtb` i `/data/local/tmp/kmtb_read` del dispositiu durant la fase de neteja; `qhen_kmtb` es tornarà a desplegar automàticament la propera vegada que s'executi l'eina.Tingueu en compte que `/data/local/tmp/kmtb_read` és simplement un fitxer heretat de versions anteriors que s'ha d'eliminar; aquesta eina ni el crida ni depèn d'ell (el `kmtb_read()` de `kmraw` és el nom d'un mètode de Python que s'utilitza per llegir el KMTB mitjançant la comanda `K R` de `qhen_kmtb`).
 
-## 文件
+## Fitxers
 
-- `qhen_kmtb.py`：唯一主机端入口（备份 / 解锁 / 还原 / 状态 / 首次引导）。
-- `qhen_kmtb`：唯一设备端 aarch64 二进制，同一进程同时提供：
-  - QSEECom 原始 ROP 通道（`serve`）；
-  - `K R`：通过 Keymaster TA 的 `READ_KM_DEVICE_STATE (0x202)` 读 4096 字节 KMTB；
-  - `K W`：通过 `WRITE_KM_DEVICE_STATE (0x203)` 写 KMTB，并自动回读。
-- `qhen_kmtb.c`：设备端二进制源码。
-- `parse_kmtb.py`：完整 KMTB 解析器，也单独保留在工具目录。
-- `testkey_rsa4096.avbpubkey`：Q-HEN 使用的 AOSP RSA-4096 AVB 公钥（1032 字节）。
-- `lib/`：打包好的 ROP / TA 泄漏支持模块（`kmportal.py`、`kmbootstrap.py`、`kmraw.py`、`kmrop.py`、`kmropctx.py` 等）；`lib/kmbootstrap.py` 负责设备端 keyblob 的生成、泄漏、校验和缓存。
-- `out/ecb_bothpad_blob.bin`：堆泄漏与读原语使用的 194 字节 AES-128-ECB keyblob（首次运行自动生成，设备绑定）。
-- `out/ecb_bothpad_key.json`：对应明文的 dump（`key_hex`、`key_sha256`、`blob_sha256` 等元数据，同样首次运行自动生成）。
-- `backups/`、`logs/`、`cache/`：运行时生成的主机本地快照、日志和 boot_id 地址缓存（初始可为空）。
+- `qhen_kmtb.py`: L'únic punt d'entrada del costat de l'amfitrió (còpia de seguretat / desbloqueig / restauració / estat / primer arrencada).
+- `qhen_kmtb`: L'únic binari aarch64 del costat del dispositiu; dins del mateix procés, proporciona simultàniament:
+  - El canal ROP en brut de QSEECom (`serve`);
+  - `K R`: Llegeix 4096 bytes del KMTB mitjançant la instrucció `READ_KM_DEVICE_STATE (0x202)` de la TA de Keymaster;
+  - `K W`: Escriu al KMTB mitjançant `WRITE_KM_DEVICE_STATE (0x203)` i llegeix automàticament les dades de retorn.
+- `qhen_kmtb.c`: Codi font binari del costat del dispositiu.
+- `parse_kmtb.py`: Parser complet de KMTB, també emmagatzemat per separat a la carpeta d'eines.
+- `testkey_rsa4096.avbpubkey`: Clau pública AVB RSA-4096 d'AOSP (1032 bytes) utilitzada per Q-HEN.
+- `lib/`: Mòduls empaquetats de suport de filtratge ROP / TA (`kmportal.py`, `kmbootstrap.py`, `kmraw.py`, `kmrop.py`, `kmropctx.py`, etc.); `lib/kmbootstrap.py` s'encarrega de la generació, el filtratge, la verificació i l'emmagatzematge en memòria cau del keyblob del costat del dispositiu.
+- `out/ecb_bothpad_blob.bin`: Un keyblob AES-128-ECB de 194 bytes utilitzat per a fuites de heap i primitives de lectura (generat automàticament en la primera execució i vinculat al dispositiu).
+- `out/ecb_bothpad_key.json`: Un dump que correspon al text pla (metadades com ara `key_hex`, `key_sha256` i `blob_sha256`; també generat automàticament la primera vegada que s'executa).
+- `backups/`, `logs/`, `cache/`: Snapshots del costat de l'amfitrió, registres i memòria cau de l'adreça boot_id generats durant l'execució (pot estar buit inicialment).
 
-## 依赖
+## Dependències
 
-- 主机 Python 模块只使用标准库、本目录内的 `lib/` 模块以及第三方 `cryptography`，不导入任何外部旧 `scripts` 目录。
-- 设备绑定数据只有运行期生成的两类：`out/` 下的 AES keyblob/明文 key（每次都有本地 `blob_sha256`/`key_sha256` 校验和实时 ENCRYPT/DECRYPT probe）以及 `cache/boot_addresses.json`（按 boot_id/build 缓存）。它们不是随工具发布的静态输入；缺失、损坏、boot_id 变化或来自另一台设备时会自动重新泄漏/生成，不会导致跨设备不可用。
+- El mòdul Python de l'amfitrió utilitza només la biblioteca estàndard, el mòdul `lib/` dins d'aquest directori i la biblioteca de tercers `cryptography`; no importa cap fitxer extern del directori `scripts` antic.
+- Les dades vinculades al dispositiu consisteixen únicament en dos tipus generats durant l'execució: `AES keyblobs` i claus de text pla a `out/` (amb proves ENCRYPT/DECRYPT en temps real que utilitzen sumes de comprovació locals `blob_sha256`/`key_sha256` en cada operació) i `cache/boot_addresses.json` (emmagatzemat per `boot_id/build`).Aquests no són entrades estàtiques distribuïdes amb l'eina; es tornen a filtrar o es regeneren automàticament si falten, estan corruptes o si el boot_id canvia o prové d'un altre dispositiu, i no provocaran una indisponibilitat entre dispositius.
 
-## 前置条件
+## Prerequisits
 
-1. 设备为 `8.0.0-20261116.r1-relkey-dwc-rel`、`ro.product.vendor.device=bengal_515`。
-2. 当前已开机并取得临时 root（DirtyFrag / 设备上的 `/data/local/tmp/dfroot`），`/data/local/tmp/su 0 -c id` 返回 `uid=0`。
-3. `android.hardware.security.keymint-service-qti` 正在运行（KMTB 的 RPMB listener 0x2000 由 HAL 持有）。
-4. 主机 Python 安装了 `cryptography`。
-5. 主机可使用 `adb`，并通过环境变量或参数提供设备 serial。
+1. El dispositiu ha d'estar executant la versió `8.0.0-20261116.r1-relkey-dwc-rel` amb `ro.product.vendor.device=bengal_515`.
+2. El dispositiu està actualment encès i té accés root temporal (DirtyFrag / `/data/local/tmp/dfroot` al dispositiu); `/data/local/tmp/su 0 -c id` retorna `uid=0`.
+3. `android.hardware.security.keymint-service-qti` està en execució (l'escoltador 0x2000 de l'RPMB de KMTB està retingut pel HAL).
+4. El mòdul `cryptography` està instal·lat en l'entorn Python de l'amfitrió.
+5. L'amfitrió té `adb` instal·lat i proporciona el número de sèrie del dispositiu mitjançant una variable d'entorn o un argument de línia d'ordres.
 
-工具不执行提权，也不安装 Q-HEN 的 `init_boot` / `recovery` / `vbmeta` / `vbmeta_system`。它只改 KMTB 状态；Q-HEN Direct 安装和数据擦除仍需后续步骤。
+L'eina no realitza una escalada de privilegis, ni instal·la l'`init_boot`, el `recovery`, el `vbmeta` o el `vbmeta_system` de Q-HEN. Simplement modifica l'estat del KMTB; la instal·lació de Q-HEN Direct i l'esborrat de dades encara requereixen passos posteriors.
 
-## 用法
+## Ús
 
-以下命令在工具目录执行；尖括号内容是占位符：
+Executa la comanda següent al directori de l'eina; el contingut entre claudàtors angulars és un marcador de posició:
 
 ```powershell
-$env:SERIAL = '<PORTAL_IP>:<ADB_PORT>'
-# 如果 adb 不在 PATH，也可设置：$env:ADB = '<ADB_EXECUTABLE>'
+$env:SERIAL = '<IP_PORTAL>:<PORT_ADB>'
+# Si adb no està al PATH, també podeu establir: $env:ADB = '<ADB_EXECUTABLE>'
 $py = '<PYTHON_WITH_CRYPTOGRAPHY>'
 
-# 状态（只读）
+# Estat (només de lectura)
 & $py -I .\qhen_kmtb.py status
 
-# 首次运行（或 out/ 资产缺失/失效时）会自动执行：
-#   GENERATE_KEY -> 操作对象 over-read 泄漏明文 key -> 实时 ENCRYPT/DECRYPT 验证 -> dump 到 out/
+# El següent s'executarà automàticament la primera vegada que s'executi (o quan els fitxers a `out/` faltin o siguin invàlids):
+# GENERATE_KEY -> la lectura excessiva de l'objecte de destinació filtra la clau en clar -> verificació ENCRYPT/DECRYPT en temps real -> desar a out/
 
-# 强制重新生成并 dump 一套新的 per-device blob/key（不读写 KMTB）
+# Força la regeneració i l'exportació d'un nou conjunt de blobs/claus per dispositiu (sense llegir ni escriure al KMTB)
 & $py -I .\qhen_kmtb.py bootstrap
 
-# 备份当前 KMTB 到主机
+# Fes una còpia de seguretat de l'KMTB actual a l'amfitrió
 & $py -I .\qhen_kmtb.py backup
 
-# 检查将要写入的 Q-HEN 解锁目标，但不写设备
+# Verifica la destinació de desxifratge Q-HEN a la qual s'ha d'escriure, però no escriu al dispositiu
 & $py -I .\qhen_kmtb.py unlock --dry-run
 
-# 备份 -> 写入 Q-HEN 解锁状态 -> 回读验证
-# 只有确认理解风险、能拆机/拆焊 eMMC 救砖时才加 --i-understand-risk
+# Còpia de seguretat -> Escriptura de l'estat de desbloqueig de Q-HEN -> Lectura de retorn per verificar
+# Afegeix només `--i-understand-risk` si confirmes que entens els riscos i que ets capaç de desmuntar el dispositiu i desoldar l'eMMC per recuperar un dispositiu bloquejat
 & $py -I .\qhen_kmtb.py unlock --i-understand-risk
 
-# 还原：默认读取 backups/latest.json；也可指定文件
+# Restaurar: Llegeix `backups/latest.json` per defecte; també podeu especificar un fitxer
 & $py -I .\qhen_kmtb.py restore --i-understand-risk
 & $py -I .\qhen_kmtb.py restore --i-understand-risk --from .\backups\<BACKUP_FILE>
 ```
 
-设备 serial 也可以用 `--serial <PORTAL_IP>:<ADB_PORT>` 传入；未设置 `SERIAL`/`--serial` 时工具会拒绝运行。`--adb` 优先取参数，其次取 `ADB` 环境变量，再尝试 PATH 中的 `adb` 或本机 Android SDK 路径。
+El número de sèrie del dispositiu també es pot passar fent servir `--serial <ADREÇA_IP_PORTAL>:<PORT_ADB>`; l'eina es negarà a executar-se si no s'ha establert `SERIAL` o `--serial`. `--adb` té prioritat sobre l'argument de la línia d'ordres, seguit per la variable d'entorn `ADB` i, a continuació, s'intenta fer servir `adb` al PATH o al camí local de l'Android SDK.
 
-其它可选参数：`--backup-dir`、`--log-dir`、`--refresh-addresses`、`--refresh-bootstrap`、`--skip-build-check`、`--i-understand-risk`。`--refresh-bootstrap` 可配合普通命令强制生成新的 keyblob/key；`--i-understand-risk` 只对真正的写入命令（非 dry-run 的 `unlock`、`restore`）必需。
+Altres paràmetres opcionals: `--backup-dir`, `--log-dir`, `--refresh-addresses`, `--refresh-bootstrap`, `--skip-build-check`, `--i-understand-risk`.`--refresh-bootstrap` es pot utilitzar juntament amb les ordres estàndard per forçar la generació d'un nou keyblob o clau; `--i-understand-risk` només és necessari per a les ordres d'escriptura reals (no per a les ordres `unlock` o `restore` en mode de prova).
 
-## 泄漏 keyblob 的自动生成与验证
+## Generació i verificació automàtiques de keyblobs filtrats
 
-堆泄漏和任意读原语需要一对“KeyMint keyblob + 已知明文 AES key”。工具不再内置固定 blob，也不在源码中写死 AES key，首次运行自动完成：
+Les fugues de heap i les primitives de lectura arbitràries requereixen un parell de "KeyMint keyblob + clau AES de text pla conegut". La eina ja no inclou un blob codificat en dur, ni codifica en dur la clau AES al codi font; això es completa automàticament en la primera execució:
 
-1. 通过运行中的 KeyMint TA 发送 `GENERATE_KEY (0x2108)`，属性固定为：AES-128、ECB、`PURPOSE=[0,1]`、`PADDING=[64,1]`、`NO_AUTH_REQUIRED=1`、无 `APPLICATION_ID`，得到 194 字节 `KMKD` keyblob。TA 返回的 keyblob 本身由该设备的 KeyMint 主密钥包裹。
-2. 用这份新 keyblob 作为目标执行操作对象越界读：先做 `S=O-0x1140` 几何的安全 selftest，再通过伪造 `GET_KEY_CHARACTERISTICS` 修改 `BUFLEN`，`FINISH` 得到堆窗口密文；随后用同一 keyblob 的 `PURPOSE=1` 操作在 TA 内解密，按 `AES_K(P)==C` 校验从窗口提取原始 16 字节 key。
-3. 工具带有一组已验证的堆布局（`fill11+blocker+z2`、`fill12`、`fill8+blocker+z2` 等），按顺序尝试。预置布局在全新 TA 上通常一次成功；TA 被先前命令使用过后会回退到其它填充数量，避免依赖单一堆布局。
-4. 生成后用普通 `BEGIN/UPDATE/FINISH` 的 ENCRYPT 与 DECRYPT 路径做实时 probe，确认 blob 可用且 key 匹配，再以临时文件加 `os.replace` 原子写入 `out/ecb_bothpad_blob.bin` 与 `out/ecb_bothpad_key.json`（含 `blob_sha256`、`key_sha256`）。
-5. 后续运行会先校验本地文件、`blob_sha256`、`key_sha256` 并做实时 probe；文件缺失、损坏或 probe 不匹配时会自动重新生成。每次产生的临时 filler/blocker key 在操作结束后通过 `DELETE_KEY (0x210D)` 删除，只保留当前使用的 helper keyblob，避免 key 累积改变后续堆布局。
+1. Envia `GENERATE_KEY (0x2108)` a través del TA de KeyMint en execució, amb els atributs fixos següents: AES-128,ECB, `PURPOSE=[0,1]`, `PADDING=[64,1]`, `NO_AUTH_REQUIRED=1`, i sense `APPLICATION_ID`, per obtenir un `KMKD` keyblob de 194 bytes. El keyblob retornat pel TA està, al seu torn, empaquetat amb la clau mestra KeyMint del dispositiu.
+2. Utilitzeu aquest nou keyblob com a objectiu per dur a terme una lectura fora de límits: primer, realitzeu una autoexploració geomètricament segura `S=O-0x1140`, després modifiqueu `BUFLEN` i `FINISH` forjant una crida a `GET_KEY_CHARACTERISTICS` per obtenir el text xifrat de la finestra del heap; posteriorment, descifra el text xifrat dins del TA mitjançant una operació `PURPOSE=1` amb el mateix bloc de clau i extreu la clau original de 16 bytes de la finestra verificant que `AES_K(P)==C`.
+3. La eina inclou un conjunt de dissenys de heap verificats (`fill11+blocker+z2`, `fill12`, `fill8+blocker+z2`, etc.), que s'intenten per ordre. Els dissenys preconfigurats solen funcionar a la primera en un TA completament nou; no obstant això, si el TA s'ha utilitzat amb ordres anteriors, pot canviar a un nombre diferent de bytes de farciment, de manera que no s'hauria de confiar en un sol disseny de heap.
+4. Després de la generació, realitzeu una prova en directe utilitzant les rutes estàndard `BEGIN/UPDATE/FINISH` d'ENCRYPT i DECRYPT per confirmar que el blob està disponible i que la clau coincideix; a continuació, utilitzant un fitxer temporal i `os.replace`, realitzeu una escriptura atòmica a `out/ecb_bothpad_blob.bin` i `out/ecb_bothpad_key.json`(incloent-hi `blob_sha256` i `key_sha256`).
+5. Les execucions posteriors primer verificaran els fitxers locals, `blob_sha256` i `key_sha256`, i realitzaran una exploració en temps real; si els fitxers falten, estan corruptes o l'exploració falla, es regeneraran automàticament. Cada clau de farciment/bloqueig temporal generada s'elimina mitjançant `DELETE_KEY (0x210D)` en completar l'operació; només es reté la clau d'ajuda que s'està utilitzant actualment per evitar que l'acumulació de claus alteri la disposició del heap posterior.
 
-每台设备的 keyblob 不能跨设备使用，也不要把真实设备生成的 `out/` 文件当作通用资产分发；换设备时删除 `out/` 下的两份生成文件，让工具在目标设备上重新生成即可。
+Els keyblobs d'un dispositiu no s'han d'utilitzar en un altre dispositiu, ni els fitxers `out/` generats per un dispositiu específic s'han de distribuir com a recursos genèrics; en canviar de dispositiu, suprimiu els dos fitxers generats a `out/` i deixeu que l'eina els regeneri al dispositiu de destinació.
 
-### Q-HEN 写入内容
+### Escriptura de contingut Q-HEN
 
-`unlock` 读取当前 KMTB，保留其它全部原厂字节，只做：
+`unlock` llegeix el KMTB actual, conserva tots els altres bytes de fàbrica i només realitza el següent:
 
 ```text
 is_unlocked            0x00d  = 1
 user_public_key_length 0x094  = 1032
-user_public_key        0x098  = testkey_rsa4096.avbpubkey（2048 字节槽先清零）
-rollback_index[32]     0x898  = 全 0
+user_public_key        0x098  = testkey_rsa4096.avbpubkey (l'espai de 2048 bytes es neteja primer a zero)
+rollback_index[32]     0x898  = tots zeros
 ```
 
-`is_unlock_critical` 保持原值（Q-HEN 的 `provision_unlock_and_testkey_with` 不设置它）。  
-写入前强制保存 `kmtb_pre_unlock_*.bin` 并 `fsync`，写入后必须逐字节回读一致。`restore` 默认回到最近一次 `backup`/`pre_unlock` 保存的状态；恢复时请确认目标启动链与目标 KMTB 状态匹配。
+`is_unlock_critical` manté el seu valor original (el `provision_unlock_and_testkey_with` de Q-HEN no el estableix).  
+Abans d'escriure, assegureu-vos que `kmtb_pre_unlock_*.bin` estigui desat i que s'hagi executat `fsync`; després d'escriure, les dades s'han de llegir de nou byte a byte per verificar la coherència. `restore` per defecte retorna a l'estat desat per l'`backup`/`pre_unlock` més recent; en restaurar, assegureu-vos que la cadena d'arrencada de destinació coincideixi amb l'estat del KMTB de destinació.
 
-## 偏移与重启
+## Desplaçaments i reinicis
 
-- KMTB 结构偏移是官方 ABL `DeviceInfo.h` 固定布局：`0x00d`、`0x094`、`0x098`、`0x898` 等；`parse_kmtb.py` 会解析完整字段。
-- TA 的每次启动基址（image / libqsee / heap）**不是固定的**：工具每次对当前 boot_id 自动执行打包在 `lib/` 中的 TA 堆泄漏/读原语，自动得到这些基址，不能用旧启动的地址。当前启动中首次成功后，按 `/proc/sys/kernel/random/boot_id` 缓存，后续命令复用；重启后 boot_id 改变会自动重新泄漏。
-- TA 内相对偏移（`qsee_is_sw_fuse_blown` 的 GOT `0x47188`、ret0 gadget `0x1c7c`、命令表项 `0x202 -> image+0x177d8` / `0x203 -> image+0x17adc`）是该固件构建专属常量。工具会校验构建号、ret0 gadget 字节和两个命令表 handler 指针，不匹配就拒绝执行。
-- 每次操作临时把 `qsee_is_sw_fuse_blown` 的 GOT 槽指向 `mov w0,wzr; ret`，使 8.0.0 正常启动时已熔断的 SW fuse 检查通过；K R/K W 后先恢复该 GOT，再恢复 ROP handler/GOT 字段。
-- **重启后**：KMTB 已写入的状态位于 RPMB，持久保留；但 DirtyFrag 临时 root 不持久，需先重新取得 root，再运行本工具。工具会自动重新泄漏/缓存当前启动的 TA 基址，无需手工改地址。
+- Els desplaçaments de l'estructura KMTB segueixen el disseny fix especificat a l'oficial `DeviceInfo.h` d'ABL: `0x00d`, `0x094`, `0x098`, `0x898`, etc.; `parse_kmtb.py` analitza els camps complets.
+- Les adreces base (imatge / libqsee / heap) per a cada arrencada de TA **no són fixes**: l'eina executa automàticament les primitives de fuita/lectura de l'heap de TA empaquetades a `lib/` per a l'`boot_id` actual en cada arrencada, obtenint automàticament aquestes adreces base; les adreces d'arrencades anteriors no es poden utilitzar.Després de la primera execució reeixida en la sessió d'arrencada actual, aquestes adreces s'emmagatzemen en una memòria cau a `/proc/sys/kernel/random/boot_id` i es reutilitzen per a les ordres posteriors; si el `boot_id` canvia després d'un reinici, les adreces es tornen a filtrar automàticament.
+- Els desplaçaments relatius dins del TA (GOT a `0x47188` per a `qsee_is_sw_fuse_blown`, gadget ret0 a `0x1c7c`, i les entrades de la taula de comandaments `0x202 -> image+0x177d8` / `0x203 -> image+0x17adc`) són constants específiques d'aquesta compilació del microprogramari.L'eina verifica el número de compilació, els bytes del gadget ret0 i els dos punts d'apuntador de gestor de la taula de comandaments; si hi ha una discrepància, s'nega l'execució.
+- Per a cada operació, la ranura GOT per a `qsee_is_sw_fuse_blown` s'estableix temporalment perquè apunti a `mov w0,wzr; ret`, la qual cosa garanteix que la comprovació del fusible de programari (SW fuse) superi la prova quan la versió 8.0.0 s'arrenca normalment; després de K R/K W, primer es restaura aquesta GOT, seguida dels camps de gestor ROP/GOT.
+- **Després d'un reinici**: L'estat escrit per KMTB es troba a l'RPMB i es conserva de manera persistent; no obstant això, l'arrel temporal a DirtyFrag no és persistent, de manera que cal tornar a obtenir l'arrel abans d'executar aquesta eina. L'eina filtrarà i emmagatzemarà automàticament la direcció base del TA que s'estigui executant; no cal modificar manualment la direcció.
 
-## 已验证范围与重要限制
+## Àmbit verificat i limitacions importants
 
-- 已在真机验证：
-  - 重启后新 boot_id 下自动泄漏当前 TA 基址并成功 `0x202` 读出 KMTB；
-  - 同一 boot 内后续调用命中 boot_id 缓存；
-  - 用与当前完全相同的 KMTB 字节执行 `restore`（0x203 写入路径），写后回读逐字节一致；
-  - 所有临时 GOT/ROP 修改恢复验证通过，设备继续正常 Keymaster 操作。
-- 只写 KMTB、未安装 Q-HEN testkey 启动链的状态下重启原厂启动的中间态尚未实测；如果要稳定进入 Q-HEN 环境，应完成 Q-HEN Direct 的 testkey 重签启动链。
-- `restore` 到锁定 KMTB 时，如果当前已刷入 Q-HEN 的 testkey 签名启动链，下次启动会 AVB 失败；还原前确认启动链与目标状态匹配。
-- 工具只操作 KMTB，不擦除 `metadata`/`userdata`，不修改 GPT、`init_boot`、`recovery`、`vbmeta`。
+- Verificat en dispositius físics:
+  - Després d'un reinici, l'adreça base del TA actual es filtra automàticament sota el nou `boot_id`, i el KMTB es llegeix correctament mitjançant `0x202`;
+  - Les cridades posteriors dins del mateix cicle d'arrencada accedeixen a la memòria cau del `boot_id`;
+  - L'execució de `restore` (escriptura al camí mitjançant 0x203) amb un KMTB amb bytes idèntics a l'actual resulta en una consistència byte a byte en llegir-lo després de l'escriptura;
+  - S'ha verificat que totes les modificacions temporals de GOT/ROP es restablixin, i el dispositiu continua funcionant normalment amb Keymaster.
+- L'estat intermedi que segueix un reinici a l'arrencador original —on només s'ha escrit el KMTB i no s'ha instal·lat la cadena d'arrencada amb la clau de prova Q-HEN— encara no s'ha provat; per entrar de manera fiable a l'entorn Q-HEN, la cadena d'arrencada s'ha de tornar a signar amb la clau de prova Q-HEN Direct.
+- En realitzar un `restore` a un KMTB bloquejat, si ja s'ha escrit una cadena d'arrencada signada amb una clau de prova Q-HEN, l'arrencada següent fallarà a l'AVB; assegureu-vos que la cadena d'arrencada coincideixi amb l'estat desitjat abans de la restauració.
+- La eina només opera sobre el KMTB; no esborra les `metadades`/`dades d'usuari`, ni modifica el GPT, l'`init_boot`, la `recovery` o el `vbmeta`.
 
-## 重新编译设备二进制
+## Recompilar els binaris del dispositiu
 
 ```powershell
 $ndk = '<ANDROID_NDK_HOME>'
 $clang = "$ndk\toolchains\llvm\prebuilt\<HOST_TAG>\bin\aarch64-linux-android21-clang.cmd"
 & $clang -O2 -fPIE -pie -Wall -Wextra -o .\qhen_kmtb .\qhen_kmtb.c -ldl
 ```
+
